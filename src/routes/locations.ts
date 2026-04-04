@@ -216,7 +216,7 @@ router.patch("/:id", asyncHandler(async (req, res) => {
 router.patch("/:id/visit", asyncHandler(async (req, res) => {
   const existing = await Location.findById(req.params.id);
   if (!existing) return error(res, "Not found", 404);
-  if (existing.status === "visited") return error(res, "Location already visited", 400);
+  if (String(existing.status) === "visited") return error(res, "Location already visited", 400);
 
   const location = await Location.findByIdAndUpdate(req.params.id, { status: "visited" }, { new: true }).populate("category_id");
   return success(res, formatDoc(location));

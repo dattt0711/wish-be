@@ -209,7 +209,7 @@ router.patch("/:id", asyncHandler(async (req, res) => {
 router.patch("/:id/complete", asyncHandler(async (req, res) => {
   const existing = await Wish.findById(req.params.id);
   if (!existing) return error(res, "Not found", 404);
-  if (existing.status === "granted") return error(res, "Wish already completed", 400);
+  if (String(existing.status) === "granted") return error(res, "Wish already completed", 400);
 
   const wish = await Wish.findByIdAndUpdate(req.params.id, { status: "granted" }, { new: true }).populate("category_id");
   return success(res, formatDoc(wish));
