@@ -1,6 +1,7 @@
 import { Router } from "express";
-import db from "../db";
+import { Category } from "../db";
 import { success, error, asyncHandler } from "../middleware/response";
+import { formatDoc, formatDocs } from "../lib/format";
 
 const router = Router();
 
@@ -22,13 +23,10 @@ const router = Router();
  *         description: List of categories
  */
 router.get("/", asyncHandler(async (req, res) => {
-  const { type } = req.query;
-  if (type) {
-    const categories = db.prepare("SELECT * FROM categories WHERE type = ? ORDER BY created_at DESC").all(type);
-    return success(res, categories);
-  }
-  const categories = db.prepare("SELECT * FROM categories ORDER BY type, created_at DESC").all();
-  return success(res, categories);
+  const filter: any = {};
+  if (req.query.type) filter.type = req.query.type;
+  const categories = await Category.find(filter).sort({ type: 1, created_at: -1 });
+  return success(res, formatDocs(categories));
 }));
 
 /**
@@ -42,7 +40,7 @@ router.get("/", asyncHandler(async (req, res) => {
  *         name: id
  *         required: true
  *         schema:
- *           type: integer
+ *           type: string
  *     responses:
  *       200:
  *         description: A category
@@ -50,9 +48,9 @@ router.get("/", asyncHandler(async (req, res) => {
  *         description: Not found
  */
 router.get("/:id", asyncHandler(async (req, res) => {
-  const category = db.prepare("SELECT * FROM categories WHERE id = ?").get(req.params.id);
+  const category = await Category.findById(req.params.id);
   if (!category) return error(res, "Not found", 404);
-  return success(res, category);
+  return success(res, formatDoc(category));
 }));
 
 /**
@@ -97,15 +95,12 @@ router.post("/", asyncHandler(async (req, res) => {
     return error(res, "type must be 'wish' or 'location'", 400);
   }
 
-  const existing = db.prepare("SELECT id FROM categories WHERE name = ? AND type = ?").get(name, type);
+  const existing = await Category.findOne({ name, type });
   if (existing) {
     return error(res, `Category '${name}' already exists for type '${type}'`, 409);
   }
 
-  const result = db
-    .prepare("INSERT INTO categories (name, type, emoji_img) VALUES (?, ?, ?)")
-    .run(name, type, emoji_img ?? null);
-  const category = db.prepare("SELECT * FROM categories WHERE id = ?").get(result.lastInsertRowid);
+  const category = await Category.create({ name, type, emoji_img: emoji_img ?? null });
   return success(res, category, 201);
 }));
 
@@ -120,7 +115,7 @@ router.post("/", asyncHandler(async (req, res) => {
  *         name: id
  *         required: true
  *         schema:
- *           type: integer
+ *           type: string
  *     requestBody:
  *       content:
  *         application/json:
@@ -144,18 +139,8 @@ router.post("/", asyncHandler(async (req, res) => {
  *         description: Category name already exists for this type
  */
 router.patch("/:id", asyncHandler(async (req, res) => {
-  const existing = db.prepare("SELECT * FROM categories WHERE id = ?").get(req.params.id) as any;
+  const existing = await Category.findById(req.params.id);
   if (!existing) return error(res, "Not found", 404);
-
-  const fields: string[] = [];
-  const values: unknown[] = [];
-  for (const key of ["name", "type", "emoji_img"]) {
-    if (req.body[key] !== undefined) {
-      fields.push(`${key} = ?`);
-      values.push(req.body[key]);
-    }
-  }
-  if (fields.length === 0) return success(res, existing);
 
   if (req.body.type && !["wish", "location"].includes(req.body.type)) {
     return error(res, "type must be 'wish' or 'location'", 400);
@@ -163,17 +148,19 @@ router.patch("/:id", asyncHandler(async (req, res) => {
 
   const newName = req.body.name ?? existing.name;
   const newType = req.body.type ?? existing.type;
-  const duplicate = db.prepare("SELECT id FROM categories WHERE name = ? AND type = ? AND id != ?").get(newName, newType, req.params.id);
+  const duplicate = await Category.findOne({ name: newName, type: newType, _id: { $ne: req.params.id } });
   if (duplicate) {
     return error(res, `Category '${newName}' already exists for type '${newType}'`, 409);
   }
 
-  fields.push("updated_at = datetime('now')");
-  values.push(req.params.id);
+  const updates: any = {};
+  for (const key of ["name", "type", "emoji_img"]) {
+    if (req.body[key] !== undefined) updates[key] = req.body[key];
+  }
+  if (Object.keys(updates).length === 0) return success(res, formatDoc(existing));
 
-  db.prepare(`UPDATE categories SET ${fields.join(", ")} WHERE id = ?`).run(...values);
-  const category = db.prepare("SELECT * FROM categories WHERE id = ?").get(req.params.id);
-  return success(res, category);
+  const category = await Category.findByIdAndUpdate(req.params.id, updates, { new: true });
+  return success(res, formatDoc(category));
 }));
 
 /**
@@ -187,7 +174,7 @@ router.patch("/:id", asyncHandler(async (req, res) => {
  *         name: id
  *         required: true
  *         schema:
- *           type: integer
+ *           type: string
  *     responses:
  *       200:
  *         description: Deleted
@@ -195,8 +182,8 @@ router.patch("/:id", asyncHandler(async (req, res) => {
  *         description: Not found
  */
 router.delete("/:id", asyncHandler(async (req, res) => {
-  const result = db.prepare("DELETE FROM categories WHERE id = ?").run(req.params.id);
-  if (result.changes === 0) return error(res, "Not found", 404);
+  const result = await Category.findByIdAndDelete(req.params.id);
+  if (!result) return error(res, "Not found", 404);
   return success(res, null);
 }));
 

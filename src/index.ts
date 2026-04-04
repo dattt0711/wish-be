@@ -1,9 +1,10 @@
-import "./db"; // init DB + auto-seed
+import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import path from "path";
 import swaggerUi from "swagger-ui-express";
 import { swaggerSpec } from "./swagger";
+import { connectDB } from "./db";
 import wishesRouter from "./routes/wishes";
 import uploadRouter from "./routes/upload";
 import categoriesRouter from "./routes/categories";
@@ -34,7 +35,12 @@ app.get("/", (_req, res) => {
 
 app.use(errorHandler);
 
-app.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
-  console.log(`Swagger UI: http://localhost:${PORT}/api-docs`);
+connectDB().then(() => {
+  app.listen(PORT, () => {
+    console.log(`Server running on http://localhost:${PORT}`);
+    console.log(`Swagger UI: http://localhost:${PORT}/api-docs`);
+  });
+}).catch((err) => {
+  console.error("Failed to connect to MongoDB:", err);
+  process.exit(1);
 });

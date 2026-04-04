@@ -1,6 +1,7 @@
 import { Router } from "express";
-import db from "../db";
+import { Wish, Category } from "../db";
 import { success, error, asyncHandler } from "../middleware/response";
+import { formatDoc, formatDocs } from "../lib/format";
 
 const router = Router();
 
@@ -19,7 +20,7 @@ const router = Router();
  *       - in: query
  *         name: category_id
  *         schema:
- *           type: integer
+ *           type: string
  *         description: Filter by category
  *       - in: query
  *         name: status
@@ -37,34 +38,14 @@ const router = Router();
  *         description: List of wishes
  */
 router.get("/", asyncHandler(async (req, res) => {
-  let sql = "SELECT w.*, c.name as category_name, c.emoji_img as category_emoji FROM wishes w LEFT JOIN categories c ON w.category_id = c.id";
-  const conditions: string[] = [];
-  const params: unknown[] = [];
+  const filter: any = {};
+  if (req.query.owner) filter.owner = req.query.owner;
+  if (req.query.category_id) filter.category_id = req.query.category_id;
+  if (req.query.status) filter.status = req.query.status;
+  if (req.query.search) filter.name = { $regex: req.query.search, $options: "i" };
 
-  if (req.query.owner) {
-    conditions.push("w.owner = ?");
-    params.push(req.query.owner);
-  }
-  if (req.query.category_id) {
-    conditions.push("w.category_id = ?");
-    params.push(req.query.category_id);
-  }
-  if (req.query.status) {
-    conditions.push("w.status = ?");
-    params.push(req.query.status);
-  }
-  if (req.query.search) {
-    conditions.push("w.name LIKE ?");
-    params.push(`%${req.query.search}%`);
-  }
-
-  if (conditions.length > 0) {
-    sql += " WHERE " + conditions.join(" AND ");
-  }
-  sql += " ORDER BY w.created_at DESC";
-
-  const wishes = db.prepare(sql).all(...params);
-  return success(res, wishes);
+  const wishes = await Wish.find(filter).populate("category_id").sort({ created_at: -1 });
+  return success(res, formatDocs(wishes));
 }));
 
 /**
@@ -78,7 +59,7 @@ router.get("/", asyncHandler(async (req, res) => {
  *         name: id
  *         required: true
  *         schema:
- *           type: integer
+ *           type: string
  *     responses:
  *       200:
  *         description: A wish
@@ -86,9 +67,9 @@ router.get("/", asyncHandler(async (req, res) => {
  *         description: Not found
  */
 router.get("/:id", asyncHandler(async (req, res) => {
-  const wish = db.prepare("SELECT w.*, c.name as category_name, c.emoji_img as category_emoji FROM wishes w LEFT JOIN categories c ON w.category_id = c.id WHERE w.id = ?").get(req.params.id);
+  const wish = await Wish.findById(req.params.id).populate("category_id");
   if (!wish) return error(res, "Not found", 404);
-  return success(res, wish);
+  return success(res, formatDoc(wish));
 }));
 
 /**
@@ -117,8 +98,8 @@ router.get("/:id", asyncHandler(async (req, res) => {
  *                 nullable: true
  *                 example: /uploads/123.png
  *               category_id:
- *                 type: integer
- *                 example: 1
+ *                 type: string
+ *                 example: 60d5ec49f1b2c72b7c8e4a1b
  *               owner:
  *                 type: string
  *                 example: duckie
@@ -134,16 +115,14 @@ router.post("/", asyncHandler(async (req, res) => {
     return error(res, "name, category_id, and owner are required", 400);
   }
 
-  const category = db.prepare("SELECT id FROM categories WHERE id = ?").get(category_id);
-  if (!category) {
-    return error(res, "Category not found", 400);
-  }
+  const category = await Category.findById(category_id);
+  if (!category) return error(res, "Category not found", 400);
 
-  const result = db
-    .prepare("INSERT INTO wishes (name, description, image_url, category_id, owner) VALUES (?, ?, ?, ?, ?)")
-    .run(name, description ?? null, image_url ?? null, category_id, owner);
-  const wish = db.prepare("SELECT w.*, c.name as category_name, c.emoji_img as category_emoji FROM wishes w LEFT JOIN categories c ON w.category_id = c.id WHERE w.id = ?").get(result.lastInsertRowid);
-  return success(res, wish, 201);
+  const wish = await Wish.create({
+    name, description: description ?? null, image_url: image_url ?? null, category_id, owner,
+  });
+  const populated = await wish.populate("category_id");
+  return success(res, formatDoc(populated), 201);
 }));
 
 /**
@@ -157,7 +136,7 @@ router.post("/", asyncHandler(async (req, res) => {
  *         name: id
  *         required: true
  *         schema:
- *           type: integer
+ *           type: string
  *     requestBody:
  *       content:
  *         application/json:
@@ -173,7 +152,7 @@ router.post("/", asyncHandler(async (req, res) => {
  *                 type: string
  *                 nullable: true
  *               category_id:
- *                 type: integer
+ *                 type: string
  *               owner:
  *                 type: string
  *               status:
@@ -186,30 +165,25 @@ router.post("/", asyncHandler(async (req, res) => {
  *         description: Not found
  */
 router.patch("/:id", asyncHandler(async (req, res) => {
-  const existing = db.prepare("SELECT * FROM wishes WHERE id = ?").get(req.params.id);
+  const existing = await Wish.findById(req.params.id);
   if (!existing) return error(res, "Not found", 404);
 
-  if (req.body.category_id !== undefined) {
-    const category = db.prepare("SELECT id FROM categories WHERE id = ?").get(req.body.category_id);
+  if (req.body.category_id) {
+    const category = await Category.findById(req.body.category_id);
     if (!category) return error(res, "Category not found", 400);
   }
 
-  const fields: string[] = [];
-  const values: unknown[] = [];
+  const updates: any = {};
   for (const key of ["name", "description", "image_url", "category_id", "owner", "status"]) {
-    if (req.body[key] !== undefined) {
-      fields.push(`${key} = ?`);
-      values.push(req.body[key]);
-    }
+    if (req.body[key] !== undefined) updates[key] = req.body[key];
   }
-  if (fields.length === 0) return success(res, existing);
+  if (Object.keys(updates).length === 0) {
+    const pop = await existing.populate("category_id");
+    return success(res, formatDoc(pop));
+  }
 
-  fields.push("updated_at = datetime('now')");
-  values.push(req.params.id);
-
-  db.prepare(`UPDATE wishes SET ${fields.join(", ")} WHERE id = ?`).run(...values);
-  const wish = db.prepare("SELECT w.*, c.name as category_name, c.emoji_img as category_emoji FROM wishes w LEFT JOIN categories c ON w.category_id = c.id WHERE w.id = ?").get(req.params.id);
-  return success(res, wish);
+  const wish = await Wish.findByIdAndUpdate(req.params.id, updates, { new: true }).populate("category_id");
+  return success(res, formatDoc(wish));
 }));
 
 /**
@@ -223,7 +197,7 @@ router.patch("/:id", asyncHandler(async (req, res) => {
  *         name: id
  *         required: true
  *         schema:
- *           type: integer
+ *           type: string
  *     responses:
  *       200:
  *         description: Completed wish
@@ -233,13 +207,12 @@ router.patch("/:id", asyncHandler(async (req, res) => {
  *         description: Wish already completed
  */
 router.patch("/:id/complete", asyncHandler(async (req, res) => {
-  const existing = db.prepare("SELECT * FROM wishes WHERE id = ?").get(req.params.id) as any;
+  const existing = await Wish.findById(req.params.id);
   if (!existing) return error(res, "Not found", 404);
   if (existing.status === "granted") return error(res, "Wish already completed", 400);
 
-  db.prepare("UPDATE wishes SET status = 'granted', updated_at = datetime('now') WHERE id = ?").run(req.params.id);
-  const wish = db.prepare("SELECT w.*, c.name as category_name, c.emoji_img as category_emoji FROM wishes w LEFT JOIN categories c ON w.category_id = c.id WHERE w.id = ?").get(req.params.id);
-  return success(res, wish);
+  const wish = await Wish.findByIdAndUpdate(req.params.id, { status: "granted" }, { new: true }).populate("category_id");
+  return success(res, formatDoc(wish));
 }));
 
 /**
@@ -253,7 +226,7 @@ router.patch("/:id/complete", asyncHandler(async (req, res) => {
  *         name: id
  *         required: true
  *         schema:
- *           type: integer
+ *           type: string
  *     responses:
  *       200:
  *         description: Deleted
@@ -261,8 +234,8 @@ router.patch("/:id/complete", asyncHandler(async (req, res) => {
  *         description: Not found
  */
 router.delete("/:id", asyncHandler(async (req, res) => {
-  const result = db.prepare("DELETE FROM wishes WHERE id = ?").run(req.params.id);
-  if (result.changes === 0) return error(res, "Not found", 404);
+  const result = await Wish.findByIdAndDelete(req.params.id);
+  if (!result) return error(res, "Not found", 404);
   return success(res, null);
 }));
 

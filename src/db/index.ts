@@ -1,88 +1,78 @@
-import Database from "better-sqlite3";
-import path from "path";
+import mongoose from "mongoose";
 
-const db = new Database(path.join(process.cwd(), "wishes.db"));
+const MONGO_URI = process.env.MONGO_URI || "mongodb://localhost:27017/wishes";
 
-db.pragma("journal_mode = WAL");
-db.pragma("foreign_keys = ON");
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS categories (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    type TEXT NOT NULL CHECK(type IN ('wish', 'location')),
-    emoji_img TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE(name, type)
-  )
-`);
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS wishes (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    description TEXT,
-    image_url TEXT,
-    category_id INTEGER NOT NULL,
-    owner TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending',
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-    FOREIGN KEY (category_id) REFERENCES categories(id)
-  )
-`);
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS locations (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    category_id INTEGER NOT NULL,
-    address TEXT,
-    proposed_by TEXT NOT NULL,
-    note TEXT,
-    location_img TEXT,
-    status TEXT NOT NULL DEFAULT 'pending',
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-    FOREIGN KEY (category_id) REFERENCES categories(id)
-  )
-`);
-
-// Auto-seed wish categories if empty
-const count = (db.prepare("SELECT COUNT(*) as c FROM categories WHERE type = 'wish'").get() as any).c;
-if (count === 0) {
-  const seedCategories = [
-    { name: "Restaurants", emoji_img: "/seed_data/restaurant.png" },
-    { name: "Travel", emoji_img: "/seed_data/travel.png" },
-    { name: "Movies", emoji_img: "/seed_data/movie.png" },
-    { name: "Shopping", emoji_img: "/seed_data/shopping.png" },
-    { name: "Activities", emoji_img: "/seed_data/activities.png" },
-    { name: "Books", emoji_img: "/seed_data/books.png" },
-    { name: "Home", emoji_img: "/seed_data/home.png" },
-    { name: "Fitness", emoji_img: "/seed_data/fitness.png" },
-  ];
-  const insert = db.prepare("INSERT INTO categories (name, type, emoji_img) VALUES (?, ?, ?)");
-  const seedAll = db.transaction(() => {
-    for (const cat of seedCategories) insert.run(cat.name, "wish", cat.emoji_img);
-  });
-  seedAll();
-  console.log("Seeded wish categories");
+export async function connectDB() {
+  await mongoose.connect(MONGO_URI);
+  console.log("Connected to MongoDB");
+  await seed();
 }
 
-// Auto-seed location categories if empty
-const locationCount = (db.prepare("SELECT COUNT(*) as c FROM categories WHERE type = 'location'").get() as any).c;
-if (locationCount === 0) {
-  const seedLocationCategories = [
-    { name: "Travel", emoji_img: "/seed_data/travel.png" },
-    { name: "Small Trip", emoji_img: "/seed_data/map.png" },
-  ];
-  const insertLoc = db.prepare("INSERT INTO categories (name, type, emoji_img) VALUES (?, ?, ?)");
-  const seedLoc = db.transaction(() => {
-    for (const cat of seedLocationCategories) insertLoc.run(cat.name, "location", cat.emoji_img);
-  });
-  seedLoc();
-  console.log("Seeded location categories");
-}
+// --- Schemas ---
 
-export default db;
+const categorySchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true },
+    type: { type: String, required: true, enum: ["wish", "location"] },
+    emoji_img: { type: String, default: null },
+  },
+  { timestamps: { createdAt: "created_at", updatedAt: "updated_at" } }
+);
+categorySchema.index({ name: 1, type: 1 }, { unique: true });
+
+const wishSchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true },
+    description: { type: String, default: null },
+    image_url: { type: String, default: null },
+    category_id: { type: mongoose.Schema.Types.ObjectId, ref: "Category", required: true },
+    owner: { type: String, required: true },
+    status: { type: String, default: "pending", enum: ["pending", "granted", "declined"] },
+  },
+  { timestamps: { createdAt: "created_at", updatedAt: "updated_at" } }
+);
+
+const locationSchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true },
+    category_id: { type: mongoose.Schema.Types.ObjectId, ref: "Category", required: true },
+    address: { type: String, default: null },
+    proposed_by: { type: String, required: true },
+    note: { type: String, default: null },
+    location_img: { type: String, default: null },
+    status: { type: String, default: "pending", enum: ["pending", "visited", "skipped"] },
+  },
+  { timestamps: { createdAt: "created_at", updatedAt: "updated_at" } }
+);
+
+export const Category = mongoose.model("Category", categorySchema);
+export const Wish = mongoose.model("Wish", wishSchema);
+export const Location = mongoose.model("Location", locationSchema);
+
+// --- Seed ---
+
+async function seed() {
+  const wishCount = await Category.countDocuments({ type: "wish" });
+  if (wishCount === 0) {
+    await Category.insertMany([
+      { name: "Restaurants", type: "wish", emoji_img: "/seed_data/restaurant.png" },
+      { name: "Travel", type: "wish", emoji_img: "/seed_data/travel.png" },
+      { name: "Movies", type: "wish", emoji_img: "/seed_data/movie.png" },
+      { name: "Shopping", type: "wish", emoji_img: "/seed_data/shopping.png" },
+      { name: "Activities", type: "wish", emoji_img: "/seed_data/activities.png" },
+      { name: "Books", type: "wish", emoji_img: "/seed_data/books.png" },
+      { name: "Home", type: "wish", emoji_img: "/seed_data/home.png" },
+      { name: "Fitness", type: "wish", emoji_img: "/seed_data/fitness.png" },
+    ]);
+    console.log("Seeded wish categories");
+  }
+
+  const locCount = await Category.countDocuments({ type: "location" });
+  if (locCount === 0) {
+    await Category.insertMany([
+      { name: "Travel", type: "location", emoji_img: "/seed_data/travel.png" },
+      { name: "Small Trip", type: "location", emoji_img: "/seed_data/map.png" },
+    ]);
+    console.log("Seeded location categories");
+  }
+}

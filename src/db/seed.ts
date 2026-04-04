@@ -1,41 +1,36 @@
-import db from "./index";
+import { connectDB, Category } from "./index";
 
-const wishCategories = [
-  { name: "Restaurants", emoji_img: "/seed_data/restaurant.png" },
-  { name: "Travel", emoji_img: "/seed_data/travel.png" },
-  { name: "Movies", emoji_img: "/seed_data/movie.png" },
-  { name: "Shopping", emoji_img: "/seed_data/shopping.png" },
-  { name: "Activities", emoji_img: "/seed_data/activities.png" },
-  { name: "Books", emoji_img: "/seed_data/books.png" },
-  { name: "Home", emoji_img: "/seed_data/home.png" },
-  { name: "Fitness", emoji_img: "/seed_data/fitness.png" },
-];
+async function seed() {
+  await connectDB();
 
-const insert = db.prepare(
-  "INSERT OR IGNORE INTO categories (name, type, emoji_img) VALUES (?, ?, ?)"
-);
+  const wishCategories = [
+    { name: "Restaurants", type: "wish", emoji_img: "/seed_data/restaurant.png" },
+    { name: "Travel", type: "wish", emoji_img: "/seed_data/travel.png" },
+    { name: "Movies", type: "wish", emoji_img: "/seed_data/movie.png" },
+    { name: "Shopping", type: "wish", emoji_img: "/seed_data/shopping.png" },
+    { name: "Activities", type: "wish", emoji_img: "/seed_data/activities.png" },
+    { name: "Books", type: "wish", emoji_img: "/seed_data/books.png" },
+    { name: "Home", type: "wish", emoji_img: "/seed_data/home.png" },
+    { name: "Fitness", type: "wish", emoji_img: "/seed_data/fitness.png" },
+  ];
 
-const seedAll = db.transaction(() => {
-  for (const cat of wishCategories) {
-    insert.run(cat.name, "wish", cat.emoji_img);
+  const locationCategories = [
+    { name: "Travel", type: "location", emoji_img: "/seed_data/travel.png" },
+    { name: "Small Trip", type: "location", emoji_img: "/seed_data/map.png" },
+  ];
+
+  for (const cat of [...wishCategories, ...locationCategories]) {
+    await Category.updateOne(
+      { name: cat.name, type: cat.type },
+      { $setOnInsert: cat },
+      { upsert: true }
+    );
   }
-});
 
-seedAll();
+  const wishCount = await Category.countDocuments({ type: "wish" });
+  const locCount = await Category.countDocuments({ type: "location" });
+  console.log(`Seeded ${wishCount} wish categories, ${locCount} location categories`);
+  process.exit(0);
+}
 
-const locationCategories = [
-  { name: "Travel", emoji_img: "/seed_data/travel.png" },
-  { name: "Small Trip", emoji_img: "/seed_data/map.png" },
-];
-
-const seedLocations = db.transaction(() => {
-  for (const cat of locationCategories) {
-    insert.run(cat.name, "location", cat.emoji_img);
-  }
-});
-
-seedLocations();
-
-const wishCount = (db.prepare("SELECT COUNT(*) as c FROM categories WHERE type = 'wish'").get() as any).c;
-const locCount = (db.prepare("SELECT COUNT(*) as c FROM categories WHERE type = 'location'").get() as any).c;
-console.log(`Seeded ${wishCount} wish categories, ${locCount} location categories`);
+seed();
