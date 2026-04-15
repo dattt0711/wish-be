@@ -25,6 +25,7 @@ const wishSchema = new mongoose.Schema(
     name: { type: String, required: true },
     description: { type: String, default: null },
     image_url: { type: String, default: null },
+    budget: { type: Number, default: null },
     category_id: { type: mongoose.Schema.Types.ObjectId, ref: "Category", required: true },
     owner: { type: String, required: true },
     status: { type: String, default: "pending", enum: ["pending", "granted", "declined"] },

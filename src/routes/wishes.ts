@@ -44,7 +44,7 @@ router.get("/", asyncHandler(async (req, res) => {
   if (req.query.status) filter.status = req.query.status;
   if (req.query.search) filter.name = { $regex: req.query.search, $options: "i" };
 
-  const wishes = await Wish.find(filter).populate("category_id").sort({ created_at: -1 });
+  const wishes = await Wish.find(filter).populate("category_id").sort({ status: -1, created_at: -1 });
   return success(res, formatDocs(wishes));
 }));
 
@@ -97,6 +97,10 @@ router.get("/:id", asyncHandler(async (req, res) => {
  *                 type: string
  *                 nullable: true
  *                 example: /uploads/123.png
+ *               budget:
+ *                 type: number
+ *                 nullable: true
+ *                 example: 500000
  *               category_id:
  *                 type: string
  *                 example: 60d5ec49f1b2c72b7c8e4a1b
@@ -110,7 +114,7 @@ router.get("/:id", asyncHandler(async (req, res) => {
  *         description: Validation error
  */
 router.post("/", asyncHandler(async (req, res) => {
-  const { name, description, image_url, category_id, owner } = req.body;
+  const { name, description, image_url, budget, category_id, owner } = req.body;
   if (!name || !category_id || !owner) {
     return error(res, "name, category_id, and owner are required", 400);
   }
@@ -119,7 +123,7 @@ router.post("/", asyncHandler(async (req, res) => {
   if (!category) return error(res, "Category not found", 400);
 
   const wish = await Wish.create({
-    name, description: description ?? null, image_url: image_url ?? null, category_id, owner,
+    name, description: description ?? null, image_url: image_url ?? null, budget: budget ?? null, category_id, owner,
   });
   const populated = await wish.populate("category_id");
   return success(res, formatDoc(populated), 201);
@@ -151,6 +155,9 @@ router.post("/", asyncHandler(async (req, res) => {
  *               image_url:
  *                 type: string
  *                 nullable: true
+ *               budget:
+ *                 type: number
+ *                 nullable: true
  *               category_id:
  *                 type: string
  *               owner:
@@ -174,7 +181,7 @@ router.patch("/:id", asyncHandler(async (req, res) => {
   }
 
   const updates: any = {};
-  for (const key of ["name", "description", "image_url", "category_id", "owner", "status"]) {
+  for (const key of ["name", "description", "image_url", "budget", "category_id", "owner", "status"]) {
     if (req.body[key] !== undefined) updates[key] = req.body[key];
   }
   if (Object.keys(updates).length === 0) {
